@@ -1,23 +1,47 @@
 import json
 import pandas as pd
-from pathlib import Path
+from fpl_engine.api_client import FPLClient
+from fpl_engine.storage import (
+    RAW_DIR, PROCESSED_DIR, save_json, save_all_player_histories,
+    load_bootstrap, load_fixtures,
+)
 
-RAW_DIR = Path(__file__).parent.parent / "Data" / "raw"
-PROCESSED_DIR = Path(__file__).parent.parent / "Data" / "processed"
+def run_pipeline():
+    client = FPLClient()
 
+    # Fetch the bootstrap data and save it
+    bootstrap_data = client.fetch_bootstrap()
+    save_json(bootstrap_data, "bootstrap")
+
+    # Fetch the fixture data and save it
+    fixture_data = client.fetch_fixtures()
+    save_json(fixture_data, "fixtures")
+
+    # Extract player IDs and fetch histories
+    player_ids = []
+    for player in bootstrap_data["elements"]:
+        player_ids.append(player["id"])
+
+    # Fetch the player history data and save it
+    save_all_player_histories(client, player_ids)
+
+    # Build feature store
+    return build_raw_modelling_feature_store()
+
+# Each row in the resulting dataframe will represent one player in one fixture (chose to aggregate it by fixture instead of gameweek since a player can have two fixtures in one gameweek, i.e., double gameweek)
 def build_raw_modelling_feature_store():
+    
     # Grab the position data, team data, name for each player and put it into a dataframe
-    with open(RAW_DIR / "bootstrap.json") as f:
-        data = json.load(f)
+    data = load_bootstrap()
     
     players_data = pd.DataFrame(data['elements'])
     players_data = players_data[['id', 'team', 'element_type', 'web_name']].rename(columns={"id": "player_id", "element_type": "position"})
 
+    # Create a taem id to team name lookup dictionary
     team_names = {team["id"]: team["name"] for team in data["teams"]}
 
     # Grab the fixture data
-    with open(RAW_DIR / "fixtures.json") as f:
-        data = json.load(f)
+    data = load_fixtures()
 
     fixture_data = pd.DataFrame(data)[["id", "team_h_difficulty", "team_a_difficulty"]]
     fixture_data = fixture_data.rename(columns={"id": "fixture_id"})
@@ -35,6 +59,7 @@ def build_raw_modelling_feature_store():
         if not history:
             continue
 
+        # Loop through each players fixtures
         for row in history:
             all_rows.append({
                 # Context
@@ -105,6 +130,6 @@ def build_raw_modelling_feature_store():
     return df
 
 if __name__ == "__main__":
-    build_raw_modelling_feature_store()
+    run_pipeline()
 
 
